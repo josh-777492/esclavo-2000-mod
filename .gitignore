@@ -179,3 +179,4 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+forge-1.21.1-52.1.20-mdk/src/main/resources/assets/esclavo2000/textures/entity/textura.webp

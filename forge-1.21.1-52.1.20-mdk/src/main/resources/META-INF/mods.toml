@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[0,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="esclavo2000"
+version="1.0.0"
+displayName="Esclavo 2000"
+authors="Esclavo 2000"
+description='''Puente entre Minecraft Forge 1.21.1 y el backend en Python.'''
+
+[[dependencies.esclavo2000]]
+    modId="forge"
+    mandatory=true
+    versionRange="[0,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.esclavo2000]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.21.1,1.22,)"
+    ordering="NONE"
+    side="BOTH"
