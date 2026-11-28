@@ -1,4 +1,4 @@
-# Esclavo 2000 — Mod para Minecraft 1.21.1 con IA y Dashboard en Python
+# Esclavo 2000 — Mod para Minecraft 1.21.1 
 
 Esclavo 2000 es un mod desarrollado para Minecraft Forge 1.21.1 que introduce a un pequeño compañero autónomo capaz de seguir al jugador, interactuar mediante un menú personalizado y conectarse en tiempo real con un panel de telemetría en Python a través de un puente TCP local en el puerto 8765. El objetivo del proyecto es combinar la jugabilidad de un asistente dentro del mundo con algoritmos de búsqueda y toma de decisiones visibles desde fuera del juego.
 
