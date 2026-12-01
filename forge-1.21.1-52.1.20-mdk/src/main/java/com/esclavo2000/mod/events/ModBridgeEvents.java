@@ -168,10 +168,9 @@ public class ModBridgeEvents {
                 }
             }
             case "HUD_SYNC" -> {
-                String botName = data.has("bot_name") ? data.get("bot_name").getAsString() : EsclavoEntity.CLIENT_HUD_NAME;
-                float hp = data.has("health") ? data.get("health").getAsFloat() : EsclavoEntity.CLIENT_HUD_HEALTH;
-                float hunger = data.has("hunger") ? data.get("hunger").getAsFloat() : EsclavoEntity.CLIENT_HUD_HUNGER;
-                EsclavoEntity.syncClientHudState(botName, hp, hunger);
+                EsclavoEntity.CLIENT_HUD_NAME = data.has("bot_name") ? data.get("bot_name").getAsString() : EsclavoEntity.CLIENT_HUD_NAME;
+                EsclavoEntity.CLIENT_HUD_HEALTH = data.has("health") ? data.get("health").getAsFloat() : EsclavoEntity.CLIENT_HUD_HEALTH;
+                EsclavoEntity.CLIENT_HUD_HUNGER = data.has("hunger") ? data.get("hunger").getAsFloat() : EsclavoEntity.CLIENT_HUD_HUNGER;
             }
             default -> EsclavoMod.LOGGER.debug("Evento Python no manejado aún: {}", eventName);
         }

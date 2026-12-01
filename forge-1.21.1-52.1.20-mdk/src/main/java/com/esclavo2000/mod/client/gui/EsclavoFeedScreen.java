@@ -1,6 +1,7 @@
 package com.esclavo2000.mod.client.gui;
 
 import com.esclavo2000.mod.entity.EsclavoEntity;
+import com.esclavo2000.mod.network.ModNetwork;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,10 +22,10 @@ public class EsclavoFeedScreen extends Screen {
     private String statusMessage;
 
     public EsclavoFeedScreen(Screen parent, EsclavoEntity entity) {
-        super(Component.literal("Alimentar - " + entity.getCustomBotName()));
+        super(Component.literal("Alimentar - " + entity.getName().getString()));
         this.parent = parent;
         this.entity = entity;
-        this.statusMessage = "Elige comida de tu inventario para alimentar a " + entity.getCustomBotName();
+        this.statusMessage = "Elige comida de tu inventario para alimentar a " + entity.getName().getString();
     }
 
     @Override
@@ -33,15 +34,15 @@ public class EsclavoFeedScreen extends Screen {
         int startY = this.height / 2 - 44;
 
         this.addRenderableWidget(Button.builder(Component.literal("Dar Pan (+5 hambre)"), btn -> {
-            feedFromInventory(new ItemStack(Items.BREAD), 5);
+            feedFromInventory(new ItemStack(Items.BREAD), "bread", 5);
         }).bounds(cx - 110, startY, 220, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Dar Manzana (+4 hambre)"), btn -> {
-            feedFromInventory(new ItemStack(Items.APPLE), 4);
+            feedFromInventory(new ItemStack(Items.APPLE), "apple", 4);
         }).bounds(cx - 110, startY + 24, 220, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Dar Carne Cocinada (+8 hambre)"), btn -> {
-            feedFromInventory(new ItemStack(Items.COOKED_BEEF), 8);
+            feedFromInventory(new ItemStack(Items.COOKED_BEEF), "cooked_beef", 8);
         }).bounds(cx - 110, startY + 48, 220, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Dar Cualquier Comida en Mano"), btn -> {
@@ -50,8 +51,10 @@ public class EsclavoFeedScreen extends Screen {
                 ItemStack held = player.getMainHandItem();
                 FoodProperties food = held.get(DataComponents.FOOD);
                 if (food != null) {
-                    this.entity.requestFeedFromMenu(food.nutrition());
-                    this.statusMessage = "¡Alimento enviado! Hambre actual: " + (int) this.entity.getBotHunger() + "/20";
+                    int nutrition = food.nutrition() > 0 ? food.nutrition() : 4;
+                    ModNetwork.sendToServer(this.entity.getId(), "FEED_BOT", String.valueOf(nutrition), "ANY");
+                    EsclavoEntity.CLIENT_HUD_HUNGER = Math.min(20.0F, EsclavoEntity.CLIENT_HUD_HUNGER + nutrition);
+                    this.statusMessage = "¡Alimento enviado! Hambre actual: " + (int) EsclavoEntity.CLIENT_HUD_HUNGER + "/20";
                 } else {
                     this.statusMessage = "No tienes comida en tu mano principal.";
                 }
@@ -65,7 +68,7 @@ public class EsclavoFeedScreen extends Screen {
         }).bounds(cx - 55, startY + 102, 110, 20).build());
     }
 
-    private void feedFromInventory(ItemStack targetType, int fallbackNutrition) {
+    private void feedFromInventory(ItemStack targetType, String itemKey, int fallbackNutrition) {
         if (this.minecraft == null || this.minecraft.player == null) return;
 
         LocalPlayer player = this.minecraft.player;
@@ -73,12 +76,10 @@ public class EsclavoFeedScreen extends Screen {
             ItemStack stack = player.getInventory().getItem(i);
             if (!stack.isEmpty() && stack.is(targetType.getItem())) {
                 FoodProperties food = stack.get(DataComponents.FOOD);
-                int nutrition = food != null ? food.nutrition() : fallbackNutrition;
-                if (!player.getAbilities().instabuild) {
-                    stack.shrink(1);
-                }
-                this.entity.requestFeedFromMenu(nutrition);
-                this.statusMessage = "¡Alimentado con " + targetType.getHoverName().getString() + "! Hambre: " + (int) this.entity.getBotHunger() + "/20";
+                int nutrition = (food != null && food.nutrition() > 0) ? food.nutrition() : fallbackNutrition;
+                ModNetwork.sendToServer(this.entity.getId(), "FEED_BOT", String.valueOf(nutrition), itemKey);
+                EsclavoEntity.CLIENT_HUD_HUNGER = Math.min(20.0F, EsclavoEntity.CLIENT_HUD_HUNGER + nutrition);
+                this.statusMessage = "¡Alimentado con " + targetType.getHoverName().getString() + "! Hambre: " + (int) EsclavoEntity.CLIENT_HUD_HUNGER + "/20";
                 return;
             }
         }
@@ -90,7 +91,7 @@ public class EsclavoFeedScreen extends Screen {
         this.renderBackground(graphics, mouseX, mouseY, partialTick);
         graphics.drawCenteredString(
                 this.font,
-                this.title.getString() + " | Hambre: " + (int) this.entity.getBotHunger() + "/20",
+                this.title.getString() + " | Hambre: " + (int) EsclavoEntity.CLIENT_HUD_HUNGER + "/20",
                 this.width / 2,
                 22,
                 0x3FB950

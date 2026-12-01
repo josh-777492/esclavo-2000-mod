@@ -134,10 +134,9 @@ public class EsclavoPythonBridge {
                     }
                 }
                 case "HUD_SYNC" -> {
-                    float health = data.has("health") ? data.get("health").getAsFloat() : 20.0F;
-                    float hunger = data.has("hunger") ? data.get("hunger").getAsFloat() : 20.0F;
-                    String botName = data.has("bot_name") ? data.get("bot_name").getAsString() : "Esclavo 2000";
-                    EsclavoEntity.syncClientHudState(botName, health, hunger);
+                    EsclavoEntity.CLIENT_HUD_HEALTH = data.has("health") ? data.get("health").getAsFloat() : EsclavoEntity.CLIENT_HUD_HEALTH;
+                    EsclavoEntity.CLIENT_HUD_HUNGER = data.has("hunger") ? data.get("hunger").getAsFloat() : EsclavoEntity.CLIENT_HUD_HUNGER;
+                    EsclavoEntity.CLIENT_HUD_NAME = data.has("bot_name") ? data.get("bot_name").getAsString() : EsclavoEntity.CLIENT_HUD_NAME;
                 }
                 case "PERMANENT_DEATH" -> {
                     String audioId = data.has("audio_event")

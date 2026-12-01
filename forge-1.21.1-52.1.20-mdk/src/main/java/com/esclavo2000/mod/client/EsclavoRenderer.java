@@ -32,7 +32,7 @@ public class EsclavoRenderer extends MobRenderer<EsclavoEntity, EsclavoChibiMode
     @Override
     protected void scale(@Nonnull EsclavoEntity entity, @Nonnull PoseStack poseStack, float partialTickTime) {
         super.scale(entity, poseStack, partialTickTime);
-        float s = 0.72F;
+        float s = 0.68F; // Escala mini (68% del tamaño normal)
         poseStack.scale(s, s, s);
     }
 

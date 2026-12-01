@@ -2,6 +2,7 @@ package com.esclavo2000.mod.client;
 
 import com.esclavo2000.mod.EsclavoMod;
 import com.esclavo2000.mod.entity.EsclavoEntity;
+import com.esclavo2000.mod.network.ModNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -63,7 +64,7 @@ public class EsclavoClientHudAndKeys {
         AABB box = Objects.requireNonNull(player.getBoundingBox().inflate(12.0D));
         List<EsclavoEntity> nearby = player.level().getEntitiesOfClass(EsclavoEntity.class, box);
         if (!nearby.isEmpty()) {
-            nearby.get(0).requestToggleShoulder();
+            ModNetwork.sendToServer(nearby.get(0).getId(), "TOGGLE_SHOULDER", "", "");
         }
     }
 }

@@ -16,7 +16,13 @@ group = 'com.example.examplemod'
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 // Include generated resources
-sourceSets.main.resources { srcDir 'src/generated/resources' }
+sourceSets {
+    main {
+        resources {
+            srcDir 'src/generated/resources'
+        }
+    }
+}
 
 minecraft {
     mappings channel: 'official', version: '1.21.1'

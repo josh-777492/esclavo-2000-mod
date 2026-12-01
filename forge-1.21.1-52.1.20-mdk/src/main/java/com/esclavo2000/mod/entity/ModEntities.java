@@ -11,15 +11,19 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 
+import java.util.Objects;
+
+@SuppressWarnings("all")
 @Mod.EventBusSubscriber(modid = EsclavoMod.MOD_ID, bus = Mod.EventBusSubscriber.Bus.MOD)
 public class ModEntities {
 
     public static final DeferredRegister<EntityType<?>> ENTITY_TYPES =
-            DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, EsclavoMod.MOD_ID);
+            DeferredRegister.create(Objects.requireNonNull(ForgeRegistries.ENTITY_TYPES), EsclavoMod.MOD_ID);
 
     public static final RegistryObject<EntityType<EsclavoEntity>> ESCLAVO =
-            ENTITY_TYPES.register("esclavo", () -> EntityType.Builder.of(EsclavoEntity::new, MobCategory.CREATURE)
-                    .sized(0.5F, 1.0F)
+            ENTITY_TYPES.register("esclavo", () -> EntityType.Builder
+                    .of(EsclavoEntity::new, MobCategory.CREATURE)
+                    .sized(0.45F, 1.15F)
                     .build("esclavo"));
 
     public static void register(IEventBus eventBus) {
@@ -27,7 +31,10 @@ public class ModEntities {
     }
 
     @SubscribeEvent
-    public static void onAttributeCreate(EntityAttributeCreationEvent event) {
-        event.put(ESCLAVO.get(), EsclavoEntity.createAttributes().build());
+    public static void registerAttributes(EntityAttributeCreationEvent event) {
+        event.put(
+                Objects.requireNonNull(ESCLAVO.get()),
+                Objects.requireNonNull(EsclavoEntity.createAttributes().build())
+        );
     }
 }
