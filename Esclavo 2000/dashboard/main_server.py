@@ -2,6 +2,7 @@ import http.server
 import json
 import math
 import random
+import re
 import socketserver
 import threading
 import time
@@ -37,7 +38,6 @@ class CerebroMod:
         else:
             x = [max(0.0, min(1.0, v + self.rng.uniform(-0.12, 0.12))) for v in base]
 
-        # Modula conexiones según la categoría de función activada en el mundo
         fase = sum(ord(c) for c in cat) * 0.03 + self.pulso * 0.65
         for i in range(5):
             for j in range(7):
@@ -77,59 +77,209 @@ class CerebroMod:
         }
 
 
-def generar_arbol_decision(categoria: str, detalle: str, payload: dict[str, Any]) -> dict[str, Any]:
-    cat = categoria.upper()
-    if cat == "MINIJUEGO":
-        juego = str(payload.get("juego", payload.get("game", "Gato / Timbiriche")))
-        jugada_jugador = str(payload.get("jugada_jugador", payload.get("player_move", "Movimiento del jugador")))
-        jugada_bot = str(payload.get("jugada_bot", payload.get("bot_move", "Respuesta táctica del bot")))
-        return {
-            "titulo": f"Árbol de Decisión Contrincante — {juego}",
-            "subtitulo": f"Jugador: {jugada_jugador} | Bot: {jugada_bot}",
-            "ramas": [
-                {"nombre": f"1. Contraataque elegido: {jugada_bot}", "score": 95, "activa": True, "detalle": "Bloquea ventaja del jugador y abre línea ganadora"},
-                {"nombre": "2. Defensa pasiva", "score": 71, "activa": False, "detalle": "Descartada: cede iniciativa al jugador"},
-                {"nombre": "3. Jugada aleatoria", "score": 42, "activa": False, "detalle": "Descartada por baja probabilidad de victoria"},
-            ],
-        }
-    if cat in ("CRAFTEO", "MINERIA_BFS"):
-        return {
-            "titulo": f"Árbol de Búsqueda Ciega (BFS) — {cat}",
-            "subtitulo": detalle,
-            "ramas": [
-                {"nombre": "Rama óptima seleccionada", "score": 94, "activa": True, "detalle": detalle},
-                {"nombre": "Rama alternativa de menor eficiencia", "score": 68, "activa": False, "detalle": "Mayor costo o menor durabilidad"},
-            ],
-        }
-    if cat == "CHISTE":
-        return {
-            "titulo": "Árbol de Interacción — Humor / Comentario en el Mundo",
-            "subtitulo": detalle,
-            "ramas": [
-                {"nombre": "Seleccionar chiste/comentario inédito", "score": 91, "activa": True, "detalle": detalle},
-                {"nombre": "Repetir frase anterior", "score": 30, "activa": False, "detalle": "Bloqueado por filtro anti-repetición"},
-            ],
-        }
-    return {
-        "titulo": f"Árbol de Actividad en el Mundo — {cat}",
-        "subtitulo": detalle,
-        "ramas": [
-            {"nombre": "Acción ejecutada en el mundo", "score": 89, "activa": True, "detalle": detalle},
-            {"nombre": "Permanecer en espera", "score": 50, "activa": False, "detalle": "Superada por evento activo"},
-        ],
-    }
-
-
 class EstadoGlobal:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.cerebro = CerebroMod()
         self.nn = self.cerebro.procesar("MUNDO")
-        self.arbol = generar_arbol_decision("MUNDO", "Esperando acciones del jugador o del bot en Minecraft...", {})
+        self.arbol_decision: dict[str, Any] | None = None
         self.grafica_minijuegos: list[dict[str, Any]] = []
+        self.casillas_usadas_gato: list[int] = []
+        self.gato_terminado: bool = False
+        self.lineas_usadas_timbiriche: list[str] = []
+        self.rng_opciones = random.Random(2000)
         self.bitacora: list[str] = [
             "Esperando eventos desde Minecraft (crafteos, minijuegos, chistes y acciones en el mundo)..."
         ]
+
+    def _orientacion_timbiriche(self, r: int, c: int, texto_up: str) -> str:
+        """Determina si la línea en Timbiriche es Horizontal o Vertical."""
+        if "VERT" in texto_up:
+            return "Vertical"
+        if "HORIZ" in texto_up:
+            return "Horizontal"
+        # En un tablero 4x4 cajas: horizontales tienen r in 0..4, c in 0..3; verticales tienen r in 0..3, c in 0..4
+        if c == 4 and r <= 3:
+            return "Vertical"
+        if r == 4 and c <= 3:
+            return "Horizontal"
+        return "Horizontal" if (r + c) % 2 == 0 else "Vertical"
+
+    def _formatear_detalle_timbiriche(self, detalle: str, payload: dict[str, Any]) -> tuple[str, str, str]:
+        """
+        Convierte 'trazó (3,2)' en 'puso línea Horizontal/Vertical en (3,2)'
+        y devuelve (detalle_formateado, etiqueta_corta, clave_unica).
+        """
+        texto_up = f"{detalle} {json.dumps(payload, ensure_ascii=False)}".upper()
+        m_coord = re.search(r"\((\d+)\s*,\s*(\d+)\)", texto_up)
+        if m_coord:
+            r, c = int(m_coord.group(1)), int(m_coord.group(2))
+            orientacion = self._orientacion_timbiriche(r, c, texto_up)
+            coord_str = f"({r},{c})"
+            frase = f"puso línea {orientacion} en {coord_str}"
+            corta = f"{orientacion[:5]}. {coord_str}"
+            clave = f"{orientacion}_{coord_str}"
+            detalle_nuevo = re.sub(
+                r"traz[oó]\s*\(\d+\s*,\s*\d+\)",
+                frase,
+                detalle,
+                flags=re.IGNORECASE,
+            )
+            if detalle_nuevo == detalle:
+                detalle_nuevo = f"{detalle} | {frase}"
+            return detalle_nuevo, corta, clave
+
+        idx = len(self.lineas_usadas_timbiriche) + 1
+        orientacion = "Horizontal" if idx % 2 == 1 else "Vertical"
+        frase = f"puso línea {orientacion} en #{idx}"
+        return detalle, f"{orientacion[:5]}. #{idx}", f"{orientacion}_{idx}"
+
+    def _construir_arbol_minijuego(self, detalle: str, payload: dict[str, Any]) -> dict[str, Any]:
+        texto_up = f"{detalle} {json.dumps(payload, ensure_ascii=False)}".upper()
+        es_timbiriche = "TIMBIRICHE" in texto_up or "DOTS" in texto_up or "TRAZ" in texto_up or "PUSO LÍNEA" in texto_up
+
+        if es_timbiriche:
+            # Si veníamos de Gato, limpiamos el estado de Gato
+            self.casillas_usadas_gato.clear()
+            self.gato_terminado = False
+
+            _, corta_elegida, clave = self._formatear_detalle_timbiriche(detalle, payload)
+
+            # Si se reinició partida de Timbiriche (misma línea repetida o tablero lleno de 40 aristas)
+            if clave in self.lineas_usadas_timbiriche or len(self.lineas_usadas_timbiriche) >= 24:
+                self.lineas_usadas_timbiriche.clear()
+            self.lineas_usadas_timbiriche.append(clave)
+
+            # Generar dinámicamente alternativas libres diferentes en cada jugada (nunca las mismas)
+            pool_libres: list[tuple[str, str]] = []
+            for rr in range(5):
+                for cc in range(4):
+                    k_h = f"Horizontal_({rr},{cc})"
+                    if k_h != clave and k_h not in self.lineas_usadas_timbiriche:
+                        pool_libres.append((f"Horiz. ({rr},{cc})", k_h))
+            for rr in range(4):
+                for cc in range(5):
+                    k_v = f"Vertical_({rr},{cc})"
+                    if k_v != clave and k_v not in self.lineas_usadas_timbiriche:
+                        pool_libres.append((f"Vert. ({rr},{cc})", k_v))
+
+            muestra = self.rng_opciones.sample(pool_libres, k=min(3, len(pool_libres)))
+            opciones = [{"etiqueta": corta_elegida, "elegida": True}] + [
+                {"etiqueta": etq, "elegida": False} for etq, _ in muestra
+            ]
+
+            historial_fmt = [
+                h.replace("Horizontal_", "H ").replace("Vertical_", "V ")
+                for h in self.lineas_usadas_timbiriche[-5:]
+            ]
+            return {
+                "modo": "TIMBIRICHE",
+                "situacion": "Timbiriche (4x4)",
+                "pregunta": "¿Qué línea poner?",
+                "elegida": corta_elegida,
+                "historial": historial_fmt,
+                "opciones": opciones,
+            }
+
+        # --- MODO GATO (3x3) ---
+        self.lineas_usadas_timbiriche.clear()
+
+        # Si el gato anterior ya se acabó, se borra y empieza uno nuevo limpio
+        if self.gato_terminado or any(k in texto_up for k in ("GANÓ", "GANO", "EMPATE", "PERDIÓ", "PERDIO", "REINICI")):
+            self.casillas_usadas_gato.clear()
+            self.gato_terminado = False
+
+        m_casilla = re.search(r"CASILLA\s*[:#-]?\s*(\d+)", texto_up)
+        if m_casilla:
+            casilla = int(m_casilla.group(1))
+        else:
+            libres = [i for i in range(9) if i not in self.casillas_usadas_gato]
+            casilla = libres[0] if libres else 4
+
+        # Si la casilla ya estaba usada en la ronda anterior, significa que inició un Gato nuevo
+        if casilla in self.casillas_usadas_gato or len(self.casillas_usadas_gato) >= 5:
+            self.casillas_usadas_gato.clear()
+
+        self.casillas_usadas_gato.append(casilla)
+
+        # Marcar si con este movimiento ya se llenó la cuota de jugadas del bot en Gato
+        if len(self.casillas_usadas_gato) >= 4:
+            self.gato_terminado = True
+
+        # Mostrar qué otras casillas libres tenía el tablero 3x3 en ese momento y decidió NO tomar
+        libres_ahora = [c for c in range(9) if c not in self.casillas_usadas_gato]
+        descartadas_num = self.rng_opciones.sample(libres_ahora, k=min(3, len(libres_ahora))) if libres_ahora else []
+
+        opciones = [{"etiqueta": f"Casilla {casilla}", "elegida": True}] + [
+            {"etiqueta": f"Casilla {c}", "elegida": False} for c in descartadas_num
+        ]
+        return {
+            "modo": "GATO",
+            "situacion": "Gato (Tablero 3x3)",
+            "pregunta": "¿Qué casilla elegir?",
+            "elegida": f"Casilla {casilla}",
+            "historial": [f"Casilla {c}" for c in self.casillas_usadas_gato],
+            "opciones": opciones,
+        }
+
+    def _construir_arbol_situacion(self, categoria: str, detalle: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        cat = categoria.upper()
+        det_lower = detalle.lower()
+
+        if cat == "MINIJUEGO":
+            return self._construir_arbol_minijuego(detalle, payload)
+
+        if cat == "MINERIA_BFS":
+            mena = "Mena cercana"
+            for palabra in ("DIAMANTE", "HIERRO", "ORO", "CARBÓN", "CARBON", "REDSTONE", "ESMERALDA", "LAPIS", "COBRE", "LAPISLÁZULI", "LAPISLAZULI"):
+                if palabra.lower() in det_lower:
+                    mena = palabra.capitalize()
+                    break
+            sin_menas = any(k in det_lower for k in ("no encontr", "sin mena", "ninguna", "fall"))
+            return {
+                "modo": "MINERIA",
+                "situacion": "Minería BFS (Radio 30)",
+                "pregunta": "¿Qué bloque picar?",
+                "elegida": "Seguir explorando" if sin_menas else f"Extraer {mena}",
+                "historial": [mena],
+                "opciones": [
+                    {"etiqueta": f"Extraer {mena}", "elegida": not sin_menas},
+                    {"etiqueta": "Ignorar lejana", "elegida": False},
+                    {"etiqueta": "Seguir explorando", "elegida": sin_menas},
+                ],
+            }
+
+        if cat == "CRAFTEO":
+            fallo = any(k in det_lower for k in ("falta", "no hay", "sin material", "error", "no se pudo"))
+            objetivo = str(payload.get("item") or payload.get("receta") or "Craftear Ítem")[:18]
+            return {
+                "modo": "CRAFTEO",
+                "situacion": "Crafteo BFS",
+                "pregunta": "¿Qué receta ejecutar?",
+                "elegida": "Abortar crafteo" if fallo else objetivo,
+                "historial": [objetivo],
+                "opciones": [
+                    {"etiqueta": objetivo, "elegida": not fallo},
+                    {"etiqueta": "Sub-receta previa", "elegida": False},
+                    {"etiqueta": "Abortar crafteo", "elegida": fallo},
+                ],
+            }
+
+        if cat == "RULETA":
+            sin_diamante = any(k in det_lower for k in ("sin diamante", "falta", "no tiene"))
+            return {
+                "modo": "RULETA",
+                "situacion": "Ruleta de Minerales",
+                "pregunta": "¿Girar ruleta?",
+                "elegida": "Pedir diamante" if sin_diamante else "Girar ruleta",
+                "historial": ["Ruleta"],
+                "opciones": [
+                    {"etiqueta": "Girar ruleta", "elegida": not sin_diamante},
+                    {"etiqueta": "Pedir diamante", "elegida": sin_diamante},
+                ],
+            }
+
+        return None
 
     def registrar_evento_mod(self, data: dict[str, Any]) -> None:
         raw_tipo = str(
@@ -164,20 +314,28 @@ class EstadoGlobal:
             or f"[{actor}] ejecutó {raw_tipo}"
         )
 
+        # Si es Timbiriche, reemplazar "trazó (x,y)" por "puso línea Horizontal/Vertical en (x,y)"
+        if categoria == "MINIJUEGO" and ("TIMBIRICHE" in f"{raw_tipo} {detalle}".upper() or "TRAZ" in detalle.upper()):
+            detalle, _, _ = self._formatear_detalle_timbiriche(detalle, data)
+
         vals = data.get("valores") or data.get("inputs")
         valores_float = [float(v) for v in vals[:5]] if isinstance(vals, list) and vals else None
 
         self.nn = self.cerebro.procesar(categoria, valores_float)
-        self.arbol = generar_arbol_decision(categoria, detalle, data)
 
-        # La gráfica registra las decisiones cuando el bot juega como contrincante en minijuegos
+        nuevo_arbol = self._construir_arbol_situacion(categoria, detalle, data)
+        if nuevo_arbol is not None:
+            self.arbol_decision = nuevo_arbol
+
         if categoria == "MINIJUEGO":
             etiqueta_jugada = str(
                 data.get("jugada_bot")
                 or data.get("bot_move")
-                or data.get("jugada")
-                or f"Jugada #{len(self.grafica_minijuegos) + 1}"
+                or (self.arbol_decision["elegida"] if self.arbol_decision else f"Jugada #{len(self.grafica_minijuegos) + 1}")
             )
+            if "traz" in etiqueta_jugada.lower():
+                etiqueta_jugada, _, _ = self._formatear_detalle_timbiriche(etiqueta_jugada, data)
+
             self.grafica_minijuegos.append({
                 "turno": len(self.grafica_minijuegos) + 1,
                 "jugada": etiqueta_jugada,
@@ -191,7 +349,7 @@ class EstadoGlobal:
     def to_dict(self) -> dict[str, Any]:
         return {
             "nn": self.nn,
-            "arbol": self.arbol,
+            "arbol_decision": self.arbol_decision,
             "grafica_minijuegos": self.grafica_minijuegos,
             "bitacora": self.bitacora,
         }
@@ -203,18 +361,16 @@ HTML = """<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>Esclavo 2000 — Telemetría en Vivo</title>
+<title>Esclavo 2000 — Telemetría Tiempo Real</title>
 <style>
   * { box-sizing: border-box; }
   body { background: #090d16; color: #e2e8f0; font-family: Arial, sans-serif; margin: 0; padding: 14px; }
-  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+  .grid { display: grid; grid-template-columns: 1.05fr 1.15fr; gap: 14px; }
   .card { background: #111827; border: 1px solid #1f2937; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
-  h3 { margin: 0 0 10px; color: #38bdf8; font-size: 15px; display: flex; justify-content: space-between; }
+  h3 { margin: 0 0 10px; color: #38bdf8; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
   .tag { background: #1e293b; color: #22c55e; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
   canvas { width: 100%; background: #060911; border-radius: 8px; border: 1px solid #1e293b; display: block; }
-  .nodo { padding: 9px; margin: 7px 0; border-radius: 6px; border: 1px solid #334155; background: #0f172a; font-size: 12px; }
-  .activa { border-color: #22c55e; background: #052e16; }
-  .log { background: #060911; border-radius: 8px; padding: 10px; height: 240px; overflow-y: auto; font-family: monospace; font-size: 12px; line-height: 1.5; }
+  .log { background: #060911; border-radius: 8px; padding: 10px; height: 205px; overflow-y: auto; font-family: monospace; font-size: 12px; line-height: 1.5; }
   .sub-info { margin-top: 8px; font-size: 12px; color: #94a3b8; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
@@ -223,7 +379,7 @@ HTML = """<!DOCTYPE html>
     <div>
       <div class="card">
         <h3>
-          <span>Red Neuronal (Función activa)</span>
+          <span>Red Neuronal </span>
           <span class="tag" id="nnTag">MUNDO • Pulso #1</span>
         </h3>
         <canvas id="nnCanvas" height="270"></canvas>
@@ -231,7 +387,7 @@ HTML = """<!DOCTYPE html>
 
       <div class="card">
         <h3>
-          <span>Gráfica de Toma de Decisiones (Contrincante en Minijuegos)</span>
+          <span>Gráfica de Toma de Decisiones (Minijuegos)</span>
           <span class="tag" id="gameTag">0 jugadas</span>
         </h3>
         <canvas id="decCanvas" height="190"></canvas>
@@ -241,8 +397,11 @@ HTML = """<!DOCTYPE html>
 
     <div>
       <div class="card">
-        <h3><span>Árbol de Toma de Decisiones</span></h3>
-        <div id="arbolBox"></div>
+        <h3>
+          <span>Árbol de Toma de Decisiones </span>
+          <span class="tag" id="treeTag">Esperando jugada...</span>
+        </h3>
+        <canvas id="arbolCanvas" height="275"></canvas>
       </div>
 
       <div class="card">
@@ -260,7 +419,7 @@ let puntoHover = null;
 function dibujarNN(nn) {
   const c = document.getElementById('nnCanvas');
   const ctx = c.getContext('2d');
-  c.width = c.clientWidth;
+  c.width = c.clientWidth || 450;
   ctx.clearRect(0, 0, c.width, c.height);
 
   const act = nn.activaciones;
@@ -276,8 +435,10 @@ function dibujarNN(nn) {
     for (const a of nodes[l]) {
       for (const b of nodes[l + 1]) {
         const fuerza = Math.min(1, Math.abs(a.v * b.v));
-        ctx.strokeStyle = `rgba(56, 189, 248, ${0.14 + fuerza * 0.78})`;
-        ctx.lineWidth = 1 + fuerza * 2.6;
+        if (fuerza < 0.38) continue;
+
+        ctx.strokeStyle = `rgba(56, 189, 248, ${0.35 + fuerza * 0.65})`;
+        ctx.lineWidth = 1.4 + fuerza * 2.4;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -289,7 +450,7 @@ function dibujarNN(nn) {
   for (const layer of nodes) {
     for (const n of layer) {
       const mag = Math.min(1, Math.abs(n.v));
-      ctx.fillStyle = n.v >= 0 ? `rgba(34, 197, 94, ${0.35 + mag * 0.65})` : `rgba(244, 63, 94, ${0.35 + mag * 0.65})`;
+      ctx.fillStyle = `rgba(34, 197, 94, ${0.30 + mag * 0.70})`;
       ctx.beginPath();
       ctx.arc(n.x, n.y, 9 + mag * 4.5, 0, Math.PI * 2);
       ctx.fill();
@@ -300,10 +461,126 @@ function dibujarNN(nn) {
   }
 }
 
+function dibujarRombo(ctx, x, y, w, h, texto) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, y - h / 2);
+  ctx.lineTo(x + w / 2, y);
+  ctx.lineTo(x, y + h / 2);
+  ctx.lineTo(x - w / 2, y);
+  ctx.closePath();
+
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 2.2;
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(texto, x, y);
+  ctx.restore();
+}
+
+function dibujarResultado(ctx, x, y, w, h, texto, elegida) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - h / 2, w, h, 8);
+  ctx.fillStyle = elegida ? '#052e16' : '#0f172a';
+  ctx.strokeStyle = elegida ? '#22c55e' : '#334155';
+  ctx.lineWidth = elegida ? 2.4 : 1.3;
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = elegida ? '#4ade80' : '#94a3b8';
+  ctx.font = elegida ? 'bold 11px monospace' : '10px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(texto, x, y);
+  ctx.restore();
+}
+
+function dibujarAristaOpcion(ctx, x1, y1, x2, y2, elegida) {
+  ctx.save();
+  const midY = (y1 + y2) / 2;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1, midY);
+  ctx.lineTo(x2, midY);
+  ctx.lineTo(x2, y2);
+
+  ctx.strokeStyle = elegida ? '#22c55e' : '#f43f5e';
+  ctx.globalAlpha = elegida ? 1.0 : 0.45;
+  ctx.lineWidth = elegida ? 2.6 : 1.4;
+  ctx.stroke();
+  ctx.globalAlpha = 1.0;
+
+  const lx = x2;
+  const ly = midY;
+  ctx.beginPath();
+  ctx.arc(lx, ly, 11, 0, Math.PI * 2);
+  ctx.fillStyle = elegida ? '#14532d' : '#4c0519';
+  ctx.strokeStyle = elegida ? '#22c55e' : '#f43f5e';
+  ctx.lineWidth = 1.5;
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = elegida ? '#86efac' : '#fda4af';
+  ctx.font = 'bold 9px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(elegida ? 'SÍ' : 'NO', lx, ly);
+  ctx.restore();
+}
+
+function dibujarArbolDinamico(arbol) {
+  const c = document.getElementById('arbolCanvas');
+  const ctx = c.getContext('2d');
+  c.width = c.clientWidth || 500;
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  if (!arbol || !Array.isArray(arbol.opciones) || arbol.opciones.length === 0) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Haz un movimiento en Gato, Timbiriche, Minería o Crafteo para ver las opciones...', c.width / 2, c.height / 2);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  const W = c.width;
+  const rootX = W / 2;
+  const rootY = 48;
+  const leafY = 195;
+  const opciones = arbol.opciones;
+  const boxW = Math.min(126, (W - 30) / opciones.length - 10);
+
+  opciones.forEach((op, idx) => {
+    const cx = ((idx + 1) / (opciones.length + 1)) * W;
+    const elegida = Boolean(op.elegida);
+
+    dibujarAristaOpcion(ctx, rootX, rootY + 22, cx, leafY - 18, elegida);
+    dibujarResultado(ctx, cx, leafY, boxW, 34, op.etiqueta, elegida);
+  });
+
+  dibujarRombo(ctx, rootX, rootY, 196, 44, arbol.pregunta || '¿Qué decisión tomar?');
+
+  if (Array.isArray(arbol.historial) && arbol.historial.length > 0) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'center';
+    const prefijo = arbol.modo === 'GATO' ? 'Gato activo (casillas tomadas): ' : 'Secuencia en ronda: ';
+    ctx.fillText(prefijo + arbol.historial.join(' → '), W / 2, 252);
+    ctx.textAlign = 'left';
+  }
+}
+
 function dibujarGraficaMinijuegos(jugadas) {
   const c = document.getElementById('decCanvas');
   const ctx = c.getContext('2d');
-  c.width = c.clientWidth;
+  c.width = c.clientWidth || 450;
   ctx.clearRect(0, 0, c.width, c.height);
   puntosGrafica = [];
 
@@ -351,7 +628,6 @@ function dibujarGraficaMinijuegos(jugadas) {
     ctx.arc(pt.x, pt.y, esHover || esUltimo ? 6 : 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Solo etiqueta breve en el punto más reciente o al pasar el mouse para evitar encimarse
     if (esUltimo || esHover) {
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '10px monospace';
@@ -387,6 +663,9 @@ function render(s) {
   const jugadas = s.grafica_minijuegos || [];
   document.getElementById('gameTag').innerText = `${jugadas.length} jugadas`;
 
+  const arbol = s.arbol_decision;
+  document.getElementById('treeTag').innerText = arbol ? `${arbol.situacion} → ${arbol.elegida}` : 'Esperando jugada...';
+
   const ultEl = document.getElementById('ultimaJugadaInfo');
   if (jugadas.length) {
     const ult = jugadas[jugadas.length - 1];
@@ -395,24 +674,12 @@ function render(s) {
     ultEl.innerText = 'Última jugada: —';
   }
 
-  const ar = s.arbol || {};
-  const ramasHtml = (ar.ramas || []).map(r => `
-    <div class="nodo ${r.activa ? 'activa' : ''}">
-      <b>${r.activa ? '✔ ' : '• '}${r.nombre}</b> [${r.score} pts]<br>
-      <span style="color:#94a3b8;">${r.detalle}</span>
-    </div>
-  `).join('');
-  document.getElementById('arbolBox').innerHTML = `
-    <div style="font-weight:bold;margin-bottom:4px;">${ar.titulo || ''}</div>
-    <div style="color:#94a3b8;font-size:12px;margin-bottom:6px;">${ar.subtitulo || ''}</div>
-    ${ramasHtml}
-  `;
-
   const logEl = document.getElementById('logBox');
   logEl.innerHTML = (s.bitacora || []).map(l => `<div>${l}</div>`).join('');
   logEl.scrollTop = logEl.scrollHeight;
 
   dibujarNN(s.nn);
+  dibujarArbolDinamico(arbol);
   dibujarGraficaMinijuegos(jugadas);
 }
 
@@ -443,7 +710,7 @@ async function actualizar() {
 }
 
 actualizar();
-setInterval(actualizar, 800);
+setInterval(actualizar, 600);
 </script>
 </body>
 </html>
@@ -498,7 +765,7 @@ class ThreadHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> None:
     srv = ThreadHTTP(("127.0.0.1", 8765), Manejador)
-    print("Dashboard limpio activo en http://127.0.0.1:8765")
+    print("Dashboard tiempo real activo en http://127.0.0.1:8765")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
