@@ -89,7 +89,12 @@ public static final List<String> JOKES_AND_LINES = List.of(
             "Chiste fuerte: Sabes en que se parece un creeper y un niño de irak en guerra...? que los dos explotan.",
             "Acertijo: Cual es la nota musical favorita de un cura? (La Menor).",
             "En mi casa todos tocan un instrumento, mi madre el guitarra, yo la tambor, mi hermana piano y mi padre la viola.",
-            "Que es lo que desea un niño ucraniano cuando ve una estrella fugaz... que sea una estrella fugaz"
+            "Que es lo que desea un niño ucraniano cuando ve una estrella fugaz... que sea una estrella fugaz",
+            "Mama mama! me duele la cabeza. - Yyyyy normal con ese tumor",
+            "¿Porqué corrieron al Papa delMcDonald' -Porque entendió mal eso del menú infantil",
+            "Mama me das una galleta? - estan arriba del refri - pero mama no tengo galletas - aah pues si no hay brazos no hay galleta",
+            "un niño le pregunta a su madre - mama que crees que seria de grande? - nada, tienes cancer"
+            
     );
 
 
