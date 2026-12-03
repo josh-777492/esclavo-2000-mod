@@ -4,7 +4,11 @@ Mod: Esclavo 2000 version: minecraft forge 1.21.1
 Integrantes:  Jeshua Méndez Garcia 24430 ,
 Angela Rubi Garza Tellez 24589 ,
 César Alexis Vargas Avila 25097
+
+
 Ai Aplicada: Usamos el Tema de Busqueda Ciega (BFS) para busqueda de minerales y Crafteo Automatico
+
+
 Herramientas: Visual Studio (Python 3.11.9 - java 27.0.1.1 2026-11-17
 Java(TM) SE Runtime Environment (build 27.0.1.1+4-22)
 Java HotSpot(TM) 64-Bit Server VM (build 27.0.1.1+4-22, mixed mode, sharing) )
