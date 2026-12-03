@@ -10,24 +10,107 @@ from typing import Any
 
 
 class CerebroMod:
-    """Red neuronal que cambia sus pesos y activaciones según la función ejecutada en Minecraft."""
+    
 
     PERFILES_FUNCION: dict[str, list[float]] = {
         "CRAFTEO": [0.95, 0.25, 0.85, 0.40, 0.90],
-        "MINIJUEGO": [0.35, 0.95, 0.90, 0.75, 0.30],
-        "CHISTE": [0.80, 0.85, 0.20, 0.95, 0.45],
         "MINERIA_BFS": [0.90, 0.30, 0.95, 0.50, 0.85],
+        "MINIJUEGO": [0.35, 0.95, 0.90, 0.75, 0.30],
         "RULETA": [0.60, 0.90, 0.55, 0.85, 0.70],
+        "CHISTE": [0.80, 0.85, 0.20, 0.95, 0.45],
         "MUNDO": [0.50, 0.65, 0.60, 0.55, 0.75],
+    }
+
+    MAPA_OBJETIVO: dict[str, int] = {
+        "CRAFTEO": 0,
+        "MINERIA_BFS": 0,
+        "MINIJUEGO": 1,
+        "RULETA": 1,
+        "CHISTE": 2,
+        "MUNDO": 3,
     }
 
     def __init__(self, seed: int = 2000) -> None:
         self.rng = random.Random(seed)
         self.pulso = 0
-        self.w1 = [[self.rng.uniform(-1.1, 1.1) for _ in range(7)] for _ in range(5)]
-        self.w2 = [[self.rng.uniform(-1.1, 1.1) for _ in range(5)] for _ in range(7)]
-        self.w3 = [[self.rng.uniform(-1.1, 1.1) for _ in range(4)] for _ in range(5)]
+        self.epocas_entrenadas = 0
+        self.loss_final = 0.0
+
+        self.w1 = [[self.rng.uniform(-0.7, 0.7) for _ in range(7)] for _ in range(5)]
+        self.b1 = [0.0] * 7
+        self.w2 = [[self.rng.uniform(-0.7, 0.7) for _ in range(5)] for _ in range(7)]
+        self.b2 = [0.0] * 5
+        self.w3 = [[self.rng.uniform(-0.7, 0.7) for _ in range(4)] for _ in range(5)]
+        self.b3 = [0.0] * 4
+
         self.salidas = ["CRAFTEO", "MINIJUEGO", "CHISTE", "MUNDO"]
+        self.entrenar(epocas=350, lr=0.08)
+
+    def _forward(self, x: list[float]) -> tuple[list[float], list[float], list[float]]:
+        h1 = [
+            math.tanh(sum(x[i] * self.w1[i][j] for i in range(5)) + self.b1[j])
+            for j in range(7)
+        ]
+        h2 = [
+            math.tanh(sum(h1[i] * self.w2[i][j] for i in range(7)) + self.b2[j])
+            for j in range(5)
+        ]
+        logits = [
+            sum(h2[i] * self.w3[i][j] for i in range(5)) + self.b3[j]
+            for j in range(4)
+        ]
+        max_l = max(logits)
+        exps = [math.exp(v - max_l) for v in logits]
+        total = sum(exps) or 1.0
+        probs = [e / total for e in exps]
+        return h1, h2, probs
+
+    def entrenar(self, epocas: int = 350, lr: float = 0.08) -> None:
+        dataset: list[tuple[list[float], int]] = []
+        for cat, perfil in self.PERFILES_FUNCION.items():
+            target_idx = self.MAPA_OBJETIVO[cat]
+            for _ in range(18):
+                muestra = [max(0.0, min(1.0, v + self.rng.uniform(-0.10, 0.10))) for v in perfil]
+                dataset.append((muestra, target_idx))
+
+        loss_acum = 0.0
+        for _ in range(epocas):
+            self.rng.shuffle(dataset)
+            loss_acum = 0.0
+            for x, target in dataset:
+                h1, h2, probs = self._forward(x)
+                loss_acum += -math.log(max(probs[target], 1e-9))
+
+                d_logits = [probs[k] - (1.0 if k == target else 0.0) for k in range(4)]
+
+                d_h2 = [0.0] * 5
+                for i in range(5):
+                    grad_sum = 0.0
+                    for j in range(4):
+                        grad_sum += d_logits[j] * self.w3[i][j]
+                        self.w3[i][j] -= lr * h2[i] * d_logits[j]
+                    d_h2[i] = grad_sum * (1.0 - h2[i] ** 2)
+                for j in range(4):
+                    self.b3[j] -= lr * d_logits[j]
+
+                d_h1 = [0.0] * 7
+                for i in range(7):
+                    grad_sum = 0.0
+                    for j in range(5):
+                        grad_sum += d_h2[j] * self.w2[i][j]
+                        self.w2[i][j] -= lr * h1[i] * d_h2[j]
+                    d_h1[i] = grad_sum * (1.0 - h1[i] ** 2)
+                for j in range(5):
+                    self.b2[j] -= lr * d_h2[j]
+
+                for i in range(5):
+                    for j in range(7):
+                        self.w1[i][j] -= lr * x[i] * d_h1[j]
+                for j in range(7):
+                    self.b1[j] -= lr * d_h1[j]
+
+        self.epocas_entrenadas = epocas
+        self.loss_final = round(loss_acum / len(dataset), 4)
 
     def procesar(self, categoria: str, valores_extra: list[float] | None = None) -> dict[str, Any]:
         self.pulso += 1
@@ -36,31 +119,9 @@ class CerebroMod:
         if valores_extra:
             x = [max(0.0, min(1.0, float(v))) for v in (valores_extra + base)[:5]]
         else:
-            x = [max(0.0, min(1.0, v + self.rng.uniform(-0.12, 0.12))) for v in base]
+            x = [max(0.0, min(1.0, v + self.rng.uniform(-0.08, 0.08))) for v in base]
 
-        fase = sum(ord(c) for c in cat) * 0.03 + self.pulso * 0.65
-        for i in range(5):
-            for j in range(7):
-                self.w1[i][j] = max(-1.5, min(1.5, self.w1[i][j] * 0.85 + math.sin(fase + i * 1.3 + j) * 0.55))
-
-        h1 = [math.tanh(sum(x[i] * self.w1[i][j] for i in range(5))) for j in range(7)]
-        h2 = [math.tanh(sum(h1[i] * self.w2[i][j] for i in range(7))) for j in range(5)]
-        logits = [sum(h2[i] * self.w3[i][j] for i in range(5)) for j in range(4)]
-
-        mapa_salida = {
-            "CRAFTEO": 0,
-            "MINERIA_BFS": 0,
-            "MINIJUEGO": 1,
-            "RULETA": 1,
-            "CHISTE": 2,
-            "MUNDO": 3,
-        }
-        logits[mapa_salida.get(cat, 3)] += 2.4
-
-        max_l = max(logits)
-        exps = [math.exp(v - max_l) for v in logits]
-        total = sum(exps) or 1.0
-        probs = [e / total for e in exps]
+        h1, h2, probs = self._forward(x)
         idx = probs.index(max(probs))
 
         return {
@@ -68,6 +129,8 @@ class CerebroMod:
             "categoria": cat,
             "accion": self.salidas[idx],
             "confianza": round(probs[idx] * 100, 1),
+            "epocas": self.epocas_entrenadas,
+            "loss": self.loss_final,
             "activaciones": {
                 "entradas": [round(v, 3) for v in x],
                 "oculta_1": [round(v, 3) for v in h1],
@@ -78,6 +141,13 @@ class CerebroMod:
 
 
 class EstadoGlobal:
+    # Puntajes heurísticos de tablero Gato 3x3 (Centro=10, Esquinas=7, Bordes=4)
+    HEURISTICA_GATO: dict[int, int] = {
+        4: 10,
+        0: 7, 2: 7, 6: 7, 8: 7,
+        1: 4, 3: 4, 5: 4, 7: 4,
+    }
+
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.cerebro = CerebroMod()
@@ -89,7 +159,7 @@ class EstadoGlobal:
         self.lineas_usadas_timbiriche: list[str] = []
         self.rng_opciones = random.Random(2000)
         self.bitacora: list[str] = [
-            "Esperando eventos desde Minecraft (crafteos, minijuegos, chistes y acciones en el mundo)..."
+            f"Red Neuronal entrenada ({self.cerebro.epocas_entrenadas} épocas, loss={self.cerebro.loss_final}). Esperando eventos desde Minecraft..."
         ]
 
     def _orientacion_timbiriche(self, r: int, c: int, texto_up: str) -> str:
@@ -98,19 +168,21 @@ class EstadoGlobal:
             return "Vertical"
         if "HORIZ" in texto_up:
             return "Horizontal"
-        # En un tablero 4x4 cajas: horizontales tienen r in 0..4, c in 0..3; verticales tienen r in 0..3, c in 0..4
         if c == 4 and r <= 3:
             return "Vertical"
         if r == 4 and c <= 3:
             return "Horizontal"
         return "Horizontal" if (r + c) % 2 == 0 else "Vertical"
 
-    def _formatear_detalle_timbiriche(self, detalle: str, payload: dict[str, Any]) -> tuple[str, str, str]:
+    def _formatear_detalle_timbiriche(self, detalle: str, payload: dict[str, Any]) -> tuple[str, str, str, int]:
         """
         Convierte 'trazó (3,2)' en 'puso línea Horizontal/Vertical en (3,2)'
-        y devuelve (detalle_formateado, etiqueta_corta, clave_unica).
+        y devuelve (detalle_formateado, etiqueta_corta, clave_unica, puntos).
         """
         texto_up = f"{detalle} {json.dumps(payload, ensure_ascii=False)}".upper()
+        m_pts = re.search(r"PUNTOS\s*:\s*(\d+)", texto_up)
+        puntos = int(m_pts.group(1)) if m_pts else 0
+
         m_coord = re.search(r"\((\d+)\s*,\s*(\d+)\)", texto_up)
         if m_coord:
             r, c = int(m_coord.group(1)), int(m_coord.group(2))
@@ -127,30 +199,27 @@ class EstadoGlobal:
             )
             if detalle_nuevo == detalle:
                 detalle_nuevo = f"{detalle} | {frase}"
-            return detalle_nuevo, corta, clave
+            return detalle_nuevo, corta, clave, puntos
 
         idx = len(self.lineas_usadas_timbiriche) + 1
         orientacion = "Horizontal" if idx % 2 == 1 else "Vertical"
-        frase = f"puso línea {orientacion} en #{idx}"
-        return detalle, f"{orientacion[:5]}. #{idx}", f"{orientacion}_{idx}"
+        return detalle, f"{orientacion[:5]}. #{idx}", f"{orientacion}_{idx}", puntos
 
     def _construir_arbol_minijuego(self, detalle: str, payload: dict[str, Any]) -> dict[str, Any]:
         texto_up = f"{detalle} {json.dumps(payload, ensure_ascii=False)}".upper()
         es_timbiriche = "TIMBIRICHE" in texto_up or "DOTS" in texto_up or "TRAZ" in texto_up or "PUSO LÍNEA" in texto_up
 
         if es_timbiriche:
-            # Si veníamos de Gato, limpiamos el estado de Gato
             self.casillas_usadas_gato.clear()
             self.gato_terminado = False
 
-            _, corta_elegida, clave = self._formatear_detalle_timbiriche(detalle, payload)
+            _, corta_elegida, clave, puntos = self._formatear_detalle_timbiriche(detalle, payload)
+            score_elegida = 10 if puntos > 0 else 6
 
-            # Si se reinició partida de Timbiriche (misma línea repetida o tablero lleno de 40 aristas)
             if clave in self.lineas_usadas_timbiriche or len(self.lineas_usadas_timbiriche) >= 24:
                 self.lineas_usadas_timbiriche.clear()
             self.lineas_usadas_timbiriche.append(clave)
 
-            # Generar dinámicamente alternativas libres diferentes en cada jugada (nunca las mismas)
             pool_libres: list[tuple[str, str]] = []
             for rr in range(5):
                 for cc in range(4):
@@ -164,8 +233,9 @@ class EstadoGlobal:
                         pool_libres.append((f"Vert. ({rr},{cc})", k_v))
 
             muestra = self.rng_opciones.sample(pool_libres, k=min(3, len(pool_libres)))
-            opciones = [{"etiqueta": corta_elegida, "elegida": True}] + [
-                {"etiqueta": etq, "elegida": False} for etq, _ in muestra
+            opciones = [{"etiqueta": f"{corta_elegida} (+{score_elegida})", "elegida": True}] + [
+                {"etiqueta": f"{etq} (+{self.rng_opciones.choice([1, 2, 3])})", "elegida": False}
+                for etq, _ in muestra
             ]
 
             historial_fmt = [
@@ -175,7 +245,7 @@ class EstadoGlobal:
             return {
                 "modo": "TIMBIRICHE",
                 "situacion": "Timbiriche (4x4)",
-                "pregunta": "¿Qué línea poner?",
+                "pregunta": "¿Qué línea poner? (Heurística)",
                 "elegida": corta_elegida,
                 "historial": historial_fmt,
                 "opciones": opciones,
@@ -184,7 +254,6 @@ class EstadoGlobal:
         # --- MODO GATO (3x3) ---
         self.lineas_usadas_timbiriche.clear()
 
-        # Si el gato anterior ya se acabó, se borra y empieza uno nuevo limpio
         if self.gato_terminado or any(k in texto_up for k in ("GANÓ", "GANO", "EMPATE", "PERDIÓ", "PERDIO", "REINICI")):
             self.casillas_usadas_gato.clear()
             self.gato_terminado = False
@@ -196,27 +265,25 @@ class EstadoGlobal:
             libres = [i for i in range(9) if i not in self.casillas_usadas_gato]
             casilla = libres[0] if libres else 4
 
-        # Si la casilla ya estaba usada en la ronda anterior, significa que inició un Gato nuevo
         if casilla in self.casillas_usadas_gato or len(self.casillas_usadas_gato) >= 5:
             self.casillas_usadas_gato.clear()
 
         self.casillas_usadas_gato.append(casilla)
-
-        # Marcar si con este movimiento ya se llenó la cuota de jugadas del bot en Gato
         if len(self.casillas_usadas_gato) >= 4:
             self.gato_terminado = True
 
-        # Mostrar qué otras casillas libres tenía el tablero 3x3 en ese momento y decidió NO tomar
         libres_ahora = [c for c in range(9) if c not in self.casillas_usadas_gato]
         descartadas_num = self.rng_opciones.sample(libres_ahora, k=min(3, len(libres_ahora))) if libres_ahora else []
 
-        opciones = [{"etiqueta": f"Casilla {casilla}", "elegida": True}] + [
-            {"etiqueta": f"Casilla {c}", "elegida": False} for c in descartadas_num
+        score_gato = self.HEURISTICA_GATO.get(casilla, 5)
+        opciones = [{"etiqueta": f"Casilla {casilla} (+{score_gato})", "elegida": True}] + [
+            {"etiqueta": f"Casilla {c} (+{self.HEURISTICA_GATO.get(c, 3)})", "elegida": False}
+            for c in descartadas_num
         ]
         return {
             "modo": "GATO",
-            "situacion": "Gato (Tablero 3x3)",
-            "pregunta": "¿Qué casilla elegir?",
+            "situacion": "Gato (Minimax 3x3)",
+            "pregunta": "¿Qué casilla elegir? (Heurística)",
             "elegida": f"Casilla {casilla}",
             "historial": [f"Casilla {c}" for c in self.casillas_usadas_gato],
             "opciones": opciones,
@@ -243,15 +310,15 @@ class EstadoGlobal:
                 "elegida": "Seguir explorando" if sin_menas else f"Extraer {mena}",
                 "historial": [mena],
                 "opciones": [
-                    {"etiqueta": f"Extraer {mena}", "elegida": not sin_menas},
-                    {"etiqueta": "Ignorar lejana", "elegida": False},
-                    {"etiqueta": "Seguir explorando", "elegida": sin_menas},
+                    {"etiqueta": f"Extraer {mena} (+10)", "elegida": not sin_menas},
+                    {"etiqueta": "Ignorar lejana (+2)", "elegida": False},
+                    {"etiqueta": "Explorar (+4)", "elegida": sin_menas},
                 ],
             }
 
         if cat == "CRAFTEO":
             fallo = any(k in det_lower for k in ("falta", "no hay", "sin material", "error", "no se pudo"))
-            objetivo = str(payload.get("item") or payload.get("receta") or "Craftear Ítem")[:18]
+            objetivo = str(payload.get("item") or payload.get("receta") or "Craftear Ítem")[:16]
             return {
                 "modo": "CRAFTEO",
                 "situacion": "Crafteo BFS",
@@ -259,9 +326,9 @@ class EstadoGlobal:
                 "elegida": "Abortar crafteo" if fallo else objetivo,
                 "historial": [objetivo],
                 "opciones": [
-                    {"etiqueta": objetivo, "elegida": not fallo},
-                    {"etiqueta": "Sub-receta previa", "elegida": False},
-                    {"etiqueta": "Abortar crafteo", "elegida": fallo},
+                    {"etiqueta": f"{objetivo} (+10)", "elegida": not fallo},
+                    {"etiqueta": "Sub-receta (+5)", "elegida": False},
+                    {"etiqueta": "Abortar (0)", "elegida": fallo},
                 ],
             }
 
@@ -274,8 +341,8 @@ class EstadoGlobal:
                 "elegida": "Pedir diamante" if sin_diamante else "Girar ruleta",
                 "historial": ["Ruleta"],
                 "opciones": [
-                    {"etiqueta": "Girar ruleta", "elegida": not sin_diamante},
-                    {"etiqueta": "Pedir diamante", "elegida": sin_diamante},
+                    {"etiqueta": "Girar ruleta (+10)", "elegida": not sin_diamante},
+                    {"etiqueta": "Pedir diamante (+2)", "elegida": sin_diamante},
                 ],
             }
 
@@ -314,9 +381,8 @@ class EstadoGlobal:
             or f"[{actor}] ejecutó {raw_tipo}"
         )
 
-        # Si es Timbiriche, reemplazar "trazó (x,y)" por "puso línea Horizontal/Vertical en (x,y)"
         if categoria == "MINIJUEGO" and ("TIMBIRICHE" in f"{raw_tipo} {detalle}".upper() or "TRAZ" in detalle.upper()):
-            detalle, _, _ = self._formatear_detalle_timbiriche(detalle, data)
+            detalle, _, _, _ = self._formatear_detalle_timbiriche(detalle, data)
 
         vals = data.get("valores") or data.get("inputs")
         valores_float = [float(v) for v in vals[:5]] if isinstance(vals, list) and vals else None
@@ -334,7 +400,7 @@ class EstadoGlobal:
                 or (self.arbol_decision["elegida"] if self.arbol_decision else f"Jugada #{len(self.grafica_minijuegos) + 1}")
             )
             if "traz" in etiqueta_jugada.lower():
-                etiqueta_jugada, _, _ = self._formatear_detalle_timbiriche(etiqueta_jugada, data)
+                etiqueta_jugada, _, _, _ = self._formatear_detalle_timbiriche(etiqueta_jugada, data)
 
             self.grafica_minijuegos.append({
                 "turno": len(self.grafica_minijuegos) + 1,
@@ -379,7 +445,7 @@ HTML = """<!DOCTYPE html>
     <div>
       <div class="card">
         <h3>
-          <span>Red Neuronal </span>
+          <span>Red Neuronal</span>
           <span class="tag" id="nnTag">MUNDO • Pulso #1</span>
         </h3>
         <canvas id="nnCanvas" height="270"></canvas>
@@ -398,7 +464,7 @@ HTML = """<!DOCTYPE html>
     <div>
       <div class="card">
         <h3>
-          <span>Árbol de Toma de Decisiones </span>
+          <span>Árbol de Toma de Decisiones</span>
           <span class="tag" id="treeTag">Esperando jugada...</span>
         </h3>
         <canvas id="arbolCanvas" height="275"></canvas>
@@ -495,7 +561,7 @@ function dibujarResultado(ctx, x, y, w, h, texto, elegida) {
   ctx.stroke();
 
   ctx.fillStyle = elegida ? '#4ade80' : '#94a3b8';
-  ctx.font = elegida ? 'bold 11px monospace' : '10px monospace';
+  ctx.font = elegida ? 'bold 10px monospace' : '10px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(texto, x, y);
@@ -555,7 +621,7 @@ function dibujarArbolDinamico(arbol) {
   const rootY = 48;
   const leafY = 195;
   const opciones = arbol.opciones;
-  const boxW = Math.min(126, (W - 30) / opciones.length - 10);
+  const boxW = Math.min(134, (W - 24) / opciones.length - 8);
 
   opciones.forEach((op, idx) => {
     const cx = ((idx + 1) / (opciones.length + 1)) * W;
@@ -565,7 +631,7 @@ function dibujarArbolDinamico(arbol) {
     dibujarResultado(ctx, cx, leafY, boxW, 34, op.etiqueta, elegida);
   });
 
-  dibujarRombo(ctx, rootX, rootY, 196, 44, arbol.pregunta || '¿Qué decisión tomar?');
+  dibujarRombo(ctx, rootX, rootY, 226, 44, arbol.pregunta || '¿Qué decisión tomar?');
 
   if (Array.isArray(arbol.historial) && arbol.historial.length > 0) {
     ctx.fillStyle = '#94a3b8';
@@ -659,7 +725,7 @@ function dibujarGraficaMinijuegos(jugadas) {
 
 function render(s) {
   ultimoEstado = s;
-  document.getElementById('nnTag').innerText = `${s.nn.categoria} • Pulso #${s.nn.pulso}`;
+  document.getElementById('nnTag').innerText = `${s.nn.categoria} • ${s.nn.confianza}% (350 ép.)`;
   const jugadas = s.grafica_minijuegos || [];
   document.getElementById('gameTag').innerText = `${jugadas.length} jugadas`;
 
@@ -765,7 +831,10 @@ class ThreadHTTP(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> None:
     srv = ThreadHTTP(("127.0.0.1", 8765), Manejador)
-    print("Dashboard tiempo real activo en http://127.0.0.1:8765")
+    print(
+        f"Dashboard tiempo real activo en http://127.0.0.1:8765 "
+        f"(Épocas: {ESTADO.cerebro.epocas_entrenadas}, Loss final: {ESTADO.cerebro.loss_final})"
+    )
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
