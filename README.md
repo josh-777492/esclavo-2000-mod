@@ -6,7 +6,7 @@ Angela Rubi Garza Tellez 24589 ,
 César Alexis Vargas Avila 25097
 
 
-Ai Aplicada: Usamos el Tema de Busqueda Ciega (BFS) para busqueda de minerales y Crafteo Automatico
+Ai Aplicada: Usamos el Tema de Busqueda Ciega (BFS) para busqueda de minerales y Crafteo Automatico y Machine learning en minijuegos de Gato y Tembiriche
 
 
 Herramientas: Visual Studio (Python 3.11.9 - java 27.0.1.1 2026-11-17
